@@ -14,7 +14,10 @@ replicas:
 configMapGenerator:
   - name: inventory-config
     behavior: merge
-    literals: [LOGIN_RATE_LIMIT_PER_MINUTE=1000, RATE_LIMIT_PER_MINUTE=100000]
+    literals:
+      - LOGIN_RATE_LIMIT_PER_MINUTE=1000
+      - RATE_LIMIT_PER_MINUTE=100000
+      - OTEL_EXPORTER_OTLP_ENDPOINT= # no observability stack in CI: tracing off
 secretGenerator:
   - name: inventory-secrets
     literals:

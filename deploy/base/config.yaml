@@ -10,6 +10,6 @@ data:
   MINIO_ENDPOINT: minio
   MINIO_PORT: "9000"
   REPORTS_BUCKET: reports
-  # Traces go to the OTel Collector (deploy/observability). If it isn't deployed,
-  # spans are dropped quietly and the app works normally.
+  # Traces go to the OTel Collector (deploy/observability). If it isn't deployed, spans are
+  # lost (with a warning) and the app and jobs work normally. Set it empty to turn tracing off.
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability.svc.cluster.local:4318

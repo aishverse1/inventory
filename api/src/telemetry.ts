@@ -28,9 +28,17 @@ if (process.env.OTEL_EXPORTER_OTLP_ENDPOINT) {
   sdk.start();
 }
 
-/** Flush pending spans. Short-lived jobs call this before exiting. */
+/**
+ * Flush pending spans. Short-lived jobs call this before exiting.
+ * Never throws: if the collector is unreachable, the spans are lost but the job's own
+ * result must not change (a failed job would be retried and do its work twice).
+ */
 export async function shutdownTelemetry() {
-  await sdk?.shutdown();
+  try {
+    await sdk?.shutdown();
+  } catch (err) {
+    console.warn(`telemetry: could not flush spans (${(err as Error).message})`);
+  }
 }
 
 process.once('SIGTERM', () => {
