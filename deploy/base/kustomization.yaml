@@ -13,6 +13,7 @@ resources:
   - web.yaml
   - report-cronjob.yaml
   - backup-cronjob.yaml
+  - cleanup-cronjob.yaml
   - ingress.yaml
   - browser-traces.yaml
   - network-policies.yaml

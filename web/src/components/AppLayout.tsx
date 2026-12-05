@@ -1,7 +1,9 @@
 import {
-  ArrowLeftRight, Boxes, ClipboardList, FileText, History, LogOut, Package, ShieldCheck, Truck, Users, Warehouse,
+  ArrowLeftRight, Boxes, ClipboardList, FileText, History, KeyRound, LogOut, Package, ShieldCheck, Truck, Users, Warehouse,
 } from 'lucide-react'
+import { useState } from 'react'
 import { NavLink, Navigate, Outlet } from 'react-router'
+import { ChangePasswordDialog } from '@/components/ChangePasswordDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/lib/auth'
@@ -24,6 +26,7 @@ const ADMIN_NAV = [
 /** Sidebar + page area for logged-in users. Sends anyone else to /login. */
 export function AppLayout() {
   const { user, loading, isAdmin, logout } = useAuth()
+  const [changingPassword, setChangingPassword] = useState(false)
 
   if (loading) return <div className="grid min-h-screen place-items-center text-muted-foreground">Loading…</div>
   if (!user) return <Navigate to="/login" replace />
@@ -54,6 +57,9 @@ export function AppLayout() {
         <div className="mt-auto grid gap-2 border-t pt-4 text-sm">
           <div className="truncate" title={user.email}>{user.email}</div>
           <Badge variant={isAdmin ? 'default' : 'secondary'}>{user.role}</Badge>
+          <Button variant="ghost" size="sm" onClick={() => setChangingPassword(true)}>
+            <KeyRound /> Change password
+          </Button>
           <Button variant="outline" size="sm" onClick={logout}>
             <LogOut /> Log out
           </Button>
@@ -62,6 +68,7 @@ export function AppLayout() {
       <main className="min-w-0 flex-1 p-8">
         <Outlet />
       </main>
+      <ChangePasswordDialog open={changingPassword} onOpenChange={setChangingPassword} />
     </div>
   )
 }

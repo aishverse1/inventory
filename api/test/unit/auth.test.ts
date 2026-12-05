@@ -9,10 +9,10 @@ const admin = { id: 1, email: 'a@x.io', role: 'admin' as const };
 const viewer = { id: 2, email: 'v@x.io', role: 'viewer' as const };
 
 /** Run a middleware and return the error it threw (or undefined if it called next()). */
-function run(middleware: (req: Request, res: Response, next: () => void) => void, req: Partial<Request>) {
+async function run(middleware: (req: Request, res: Response, next: () => void) => unknown, req: Partial<Request>) {
   try {
     let calledNext = false;
-    middleware(req as Request, {} as Response, () => (calledNext = true));
+    await middleware(req as Request, {} as Response, () => (calledNext = true));
     return calledNext ? undefined : new Error('next() not called');
   } catch (err) {
     return err as HttpError;
@@ -39,32 +39,32 @@ describe('access tokens', () => {
   });
 });
 
+// (A valid token is looked up in the database: covered by integration/auth.test.ts.)
 describe('authenticate middleware', () => {
   const header = (value?: string) => ({ get: (name: string) => (name === 'authorization' ? value : undefined) });
 
-  it('401 without a bearer token', () => {
-    expect(run(authenticate, header(undefined) as Partial<Request>)).toMatchObject({ status: 401 });
+  it('401 without a bearer token', async () => {
+    expect(await run(authenticate, header(undefined) as Partial<Request>)).toMatchObject({ status: 401 });
   });
 
-  it('sets req.user for a valid token', () => {
-    const req = header(`Bearer ${signAccessToken(viewer)}`) as Partial<Request>;
-    expect(run(authenticate, req)).toBeUndefined();
-    expect(req.user).toEqual(viewer);
+  it('401 for a forged token, before touching the database', async () => {
+    const forged = jwt.sign({ role: 'admin' }, 'some-other-secret-some-other-secret', { subject: '1' });
+    expect(await run(authenticate, header(`Bearer ${forged}`) as Partial<Request>)).toMatchObject({ status: 401 });
   });
 });
 
 describe('role checks', () => {
-  it('admin can read and write', () => {
-    expect(run(canRead, { user: admin })).toBeUndefined();
-    expect(run(canWrite, { user: admin })).toBeUndefined();
+  it('admin can read and write', async () => {
+    expect(await run(canRead, { user: admin })).toBeUndefined();
+    expect(await run(canWrite, { user: admin })).toBeUndefined();
   });
 
-  it('viewer can read but not write (403)', () => {
-    expect(run(canRead, { user: viewer })).toBeUndefined();
-    expect(run(canWrite, { user: viewer })).toMatchObject({ status: 403 });
+  it('viewer can read but not write (403)', async () => {
+    expect(await run(canRead, { user: viewer })).toBeUndefined();
+    expect(await run(canWrite, { user: viewer })).toMatchObject({ status: 403 });
   });
 
-  it('no user means 401', () => {
-    expect(run(canRead, {})).toMatchObject({ status: 401 });
+  it('no user means 401', async () => {
+    expect(await run(canRead, {})).toMatchObject({ status: 401 });
   });
 });

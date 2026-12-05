@@ -13,13 +13,6 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 beforeEach(() => {
   vi.useFakeTimers()
-  // Node 25 has its own (disabled) localStorage global that hides happy-dom's, so use a simple one.
-  const store = new Map<string, string>()
-  vi.stubGlobal('localStorage', {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => store.set(key, value),
-    removeItem: (key: string) => store.delete(key),
-  })
   responses = []
   calls = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -29,7 +22,7 @@ beforeEach(() => {
     if (next instanceof Error) throw next
     return next
   })
-  session.start({ accessToken: 'access-1', refreshToken: 'refresh-1', user: { id: 1, email: 'a@x.io', role: 'admin' } })
+  session.start({ accessToken: 'access-1', user: { id: 1, email: 'a@x.io', role: 'admin' } })
 })
 
 afterEach(() => {
@@ -86,28 +79,40 @@ describe('api client', () => {
     expect(result.error).toMatchObject({ status: 429 })
   })
 
-  it('on 401 refreshes the token once and repeats the request', async () => {
+  it('on 401 refreshes with the cookie (no token in the body) and repeats the request', async () => {
     responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }))
-    responses.push(json(200, { accessToken: 'access-2', refreshToken: 'refresh-2', user: { id: 1, email: 'a@x.io', role: 'admin' } }))
+    responses.push(json(200, { accessToken: 'access-2', user: { id: 1, email: 'a@x.io', role: 'admin' } }))
     responses.push(json(200, { items: [] }))
 
     const result = await run(api('/products'))
     expect(result.value).toEqual({ items: [] })
     expect(calls[1].url).toBe('/api/auth/refresh')
+    expect(calls[1].init.body).toBeUndefined() // the browser sends the httpOnly cookie itself
+    expect(calls[1].init.credentials).toBe('same-origin')
     expect(header(2, 'Authorization')).toBe('Bearer access-2')
-    expect(session.refreshToken()).toBe('refresh-2')
   })
 
-  it('when refresh fails, clears the session and reports 401', async () => {
+  it('retries a failed refresh once (another tab may have just rotated the cookie)', async () => {
+    responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }))
+    responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'cookie already rotated' } }))
+    responses.push(json(200, { accessToken: 'access-3', user: { id: 1, email: 'a@x.io', role: 'admin' } }))
+    responses.push(json(200, { items: [] }))
+
+    const result = await run(api('/products'))
+    expect(result.value).toEqual({ items: [] })
+    expect(header(3, 'Authorization')).toBe('Bearer access-3')
+  })
+
+  it('when refresh fails twice, ends the session and reports 401', async () => {
     const expired = vi.fn()
     session.onExpired(expired)
     responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'expired' } }))
+    responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'refresh invalid' } }))
     responses.push(json(401, { error: { code: 'UNAUTHORIZED', message: 'refresh invalid' } }))
 
     const result = await run(api('/products'))
     expect(result.error).toMatchObject({ status: 401 })
     expect(expired).toHaveBeenCalled()
-    expect(session.refreshToken()).toBeNull()
   })
 
   it('turns validation errors into ApiError with field details', async () => {

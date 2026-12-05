@@ -5,7 +5,7 @@
  * Usage: npm run seed            or   npm run seed -- --demo
  */
 import { pool, withTransaction } from './pool';
-import { createUser } from '../modules/auth/auth.service';
+import { createUser } from '../modules/users/users.service';
 import type { Role } from '../modules/auth/tokens';
 import { recordMovement } from '../modules/stock/stock.service';
 

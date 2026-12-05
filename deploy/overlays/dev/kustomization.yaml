@@ -3,7 +3,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: inventory
 resources: [namespace.yaml, ../../base]
-components: [../../components/demo-data]
+components: [../../components/demo-data, ../../components/offsite-backup] # offsite: run deploy/scripts/dev-offsite-minio.sh first
 images:
   - { name: inventory-api, newTag: dev }
   - { name: inventory-web, newTag: dev }

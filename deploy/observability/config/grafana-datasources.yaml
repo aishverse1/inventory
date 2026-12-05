@@ -33,3 +33,8 @@ datasources:
           datasourceUid: tempo
           url: "$${__value.raw}"
           urlDisplayLabel: View trace
+  - name: Alertmanager
+    uid: alertmanager
+    type: alertmanager
+    url: http://alertmanager:9093
+    jsonData: { implementation: prometheus } # shows notifications and silences in Grafana

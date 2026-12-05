@@ -14,7 +14,6 @@
 import { context, propagation, SpanStatusCode, trace } from '@opentelemetry/api'
 
 const tracer = trace.getTracer('inventory-web')
-const REFRESH_TOKEN_KEY = 'inventory.refreshToken'
 const MAX_ATTEMPTS = 4
 
 export type Role = 'admin' | 'viewer'
@@ -23,9 +22,8 @@ export interface User {
   email: string
   role: Role
 }
-interface TokenResponse {
+interface SessionResponse {
   accessToken: string
-  refreshToken: string
   user: User
 }
 
@@ -45,50 +43,51 @@ export class ApiError extends Error {
 }
 
 // ---------------------------------------------------------------------------
-// Session: the access token lives only in memory; the refresh token is kept in
-// localStorage so a page reload doesn't log you out.
+// Session: the access token lives only in memory. The refresh token is an httpOnly
+// cookie set by the API: this code (and any injected script) can't read it; the browser
+// simply sends it to /api/auth/*. That's what keeps you logged in across page reloads.
 // ---------------------------------------------------------------------------
 let accessToken: string | null = null
 let sessionExpiredListener: () => void = () => {}
 
 export const session = {
-  start(tokens: TokenResponse) {
-    accessToken = tokens.accessToken
-    localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken)
+  start(response: SessionResponse) {
+    accessToken = response.accessToken
   },
   clear() {
     accessToken = null
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
   },
-  refreshToken: () => localStorage.getItem(REFRESH_TOKEN_KEY),
   /** Called when the session can't be renewed (the app then shows the login page). */
   onExpired(listener: () => void) {
     sessionExpiredListener = listener
   },
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 let refreshInFlight: Promise<User | null> | null = null
 
+const postRefresh = () => fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' }).catch(() => null)
+
 /**
- * Swap the refresh token for a new pair. If several requests get a 401 at the same
- * time they all wait for this single refresh instead of each starting their own.
+ * Use the refresh cookie to get a new access token. If several requests get a 401 at the
+ * same time they all wait for this single refresh instead of each starting their own.
  */
 export function refreshSession(): Promise<User | null> {
   refreshInFlight ??= (async () => {
-    const refreshToken = session.refreshToken()
-    if (!refreshToken) return null
-    const res = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken }),
-    }).catch(() => null)
+    let res = await postRefresh()
+    if (res?.status === 401) {
+      // Another tab may have just rotated the cookie; try once more with the new one.
+      await sleep(300)
+      res = await postRefresh()
+    }
     if (!res?.ok) {
       session.clear()
       return null
     }
-    const tokens: TokenResponse = await res.json()
-    session.start(tokens)
-    return tokens.user
+    const body: SessionResponse = await res.json()
+    session.start(body)
+    return body.user
   })().finally(() => {
     refreshInFlight = null
   })
@@ -98,7 +97,6 @@ export function refreshSession(): Promise<User | null> {
 // ---------------------------------------------------------------------------
 // Requests
 // ---------------------------------------------------------------------------
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Wait longer after each failed attempt (0.5s, 1s, 2s...), or as long as the server asks. */
 function backoffMs(attempt: number, retryAfterHeader: string | null) {
@@ -205,17 +203,23 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 }
 
 export async function login(email: string, password: string): Promise<User> {
-  const tokens = await api<TokenResponse>('/auth/login', { method: 'POST', body: { email, password } })
-  session.start(tokens)
-  return tokens.user
+  const body = await api<SessionResponse>('/auth/login', { method: 'POST', body: { email, password } })
+  session.start(body)
+  return body.user
 }
 
 export async function logout() {
-  const refreshToken = session.refreshToken()
   session.clear()
-  if (refreshToken) {
-    await api('/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => {})
-  }
+  await api('/auth/logout', { method: 'POST' }).catch(() => {}) // revokes the cookie's session
+}
+
+/** Change your own password. Other devices are logged out; this one gets a fresh session. */
+export async function changePassword(currentPassword: string, newPassword: string) {
+  const body = await api<SessionResponse>('/auth/change-password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+  })
+  session.start(body)
 }
 
 /** Build "?a=1&b=2" from an object, skipping empty values. */

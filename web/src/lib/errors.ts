@@ -6,7 +6,9 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.status) {
       case 403:
-        return 'Only admins can do this.'
+        // Plain permission errors get a friendlier sentence; other 403s (e.g. a deactivated
+        // account) carry their own message.
+        return error.code === 'FORBIDDEN' ? 'Only admins can do this.' : error.message
       case 429:
         return 'Too many requests. Please wait a moment and try again.'
       case 503:

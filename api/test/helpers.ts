@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { pool } from '../src/db/pool';
-import { createUser } from '../src/modules/auth/auth.service';
+import { createUser } from '../src/modules/users/users.service';
 
 export const app = createApp();
 export { pool };
@@ -23,7 +23,14 @@ export async function resetDatabase() {
 
 export async function login(user: { email: string; password: string }) {
   const res = await request(app).post('/api/auth/login').send(user).expect(200);
-  return res.body as { accessToken: string; refreshToken: string };
+  return res.body as { accessToken: string };
+}
+
+/** The refresh-token cookie from a response (what the browser would store). */
+export function refreshCookie(res: { headers: Record<string, unknown> }) {
+  const cookies = (res.headers['set-cookie'] as string[] | undefined) ?? [];
+  const cookie = cookies.find((c) => c.startsWith('refresh_token='));
+  return cookie?.split(';')[0]; // "refresh_token=<value>"
 }
 
 /** Returns a supertest agent-like helper that sends the bearer token on every request. */

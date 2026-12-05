@@ -1,0 +1,32 @@
+# Copies every nightly backup to object storage OUTSIDE the cluster (any S3-compatible
+# service: AWS S3, Cloudflare R2, Backblaze B2, another MinIO...).
+#
+# Needs a Secret "offsite-backup" in the namespace (never commit it):
+#   kubectl -n inventory create secret generic offsite-backup \
+#     --from-literal=MC_HOST_offsite='https://ACCESS_KEY:SECRET_KEY@s3.example.com' \
+#     --from-literal=BUCKET=inventory-backups
+# Set retention on that bucket with its own lifecycle rule (see deploy/scripts/dev-offsite-minio.sh).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { kind: CronJob, name: postgres-backup }
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/initContainers/-
+        value:
+          name: make-offsite-bucket
+          image: cgr.dev/chainguard/minio-client:latest
+          args: [--config-dir, /tmp/mc, mb, --ignore-existing, offsite/$(BUCKET)]
+          envFrom: [{ secretRef: { name: offsite-backup } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/-
+        value:
+          name: upload-offsite
+          image: cgr.dev/chainguard/minio-client:latest
+          args: [--config-dir, /tmp/mc-offsite, cp, --recursive, /backup/, offsite/$(BUCKET)/]
+          envFrom: [{ secretRef: { name: offsite-backup } }]
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: backup, mountPath: /backup }, { name: tmp, mountPath: /tmp }]

@@ -7,6 +7,11 @@ distributor:
       protocols:
         grpc: { endpoint: 0.0.0.0:4317 }
         http: { endpoint: 0.0.0.0:4318 }
+# Keep blocks small: Tempo builds each block in memory, and the default (~500 MB) can't fit
+# in this pod's memory limit after a load test (it was OOM-killed).
+ingester:
+  max_block_bytes: 100000000 # 100 MB
+  max_block_duration: 5m
 storage:
   trace:
     backend: local

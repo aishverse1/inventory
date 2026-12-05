@@ -5,13 +5,14 @@ kind: Kustomization
 namespace: observability
 labels:
   - pairs: { app.kubernetes.io/part-of: observability }
-resources: [namespace.yaml, otel-collector.yaml, backends.yaml, grafana.yaml]
+resources: [namespace.yaml, otel-collector.yaml, backends.yaml, grafana.yaml, alertmanager.yaml]
 configMapGenerator: # config files live in ./config and ./dashboards as normal files
   - { name: otel-collector-config, files: [config.yaml=config/otel-collector.yaml] }
   - { name: prometheus-config, files: [prometheus.yaml=config/prometheus.yaml] }
   - { name: prometheus-rules, files: [alerts.yaml=config/alerts.yaml] }
   - { name: loki-config, files: [loki.yaml=config/loki.yaml] }
   - { name: tempo-config, files: [tempo.yaml=config/tempo.yaml] }
+  - { name: alertmanager-config, files: [alertmanager.yaml=config/alertmanager.yaml] }
   - name: grafana-provisioning
     files: [datasources.yaml=config/grafana-datasources.yaml, dashboards.yaml=config/grafana-dashboards.yaml]
   - { name: grafana-dashboards, files: [dashboards/inventory.json] }

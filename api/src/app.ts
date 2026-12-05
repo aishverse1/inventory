@@ -7,6 +7,7 @@
  *   -> authenticate (JWT) -> route (role check, Zod validation, service) -> error handler
  */
 import { randomUUID } from 'node:crypto';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
@@ -47,6 +48,7 @@ export function createApp() {
   );
   app.use(measureRequests);
   app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser()); // reads the refresh-token cookie
 
   // Infrastructure endpoints (not routed by the ingress; only reachable inside the cluster)
   app.use('/health', healthRouter);

@@ -121,6 +121,7 @@ export interface UserAccount {
   id: number
   email: string
   role: 'admin' | 'viewer'
+  active: boolean
   createdAt: string
 }
 

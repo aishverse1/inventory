@@ -38,8 +38,10 @@ deploy/scripts/check-network-policy.sh   # proves only allowed pods reach Postgr
 kubectl -n inventory create job backup-now --from=cronjob/postgres-backup
 ```
 
-`deploy/base` = everything (Postgres, MinIO, API, web, migration Job, report + backup
-CronJobs, ingress, NetworkPolicies). `deploy/overlays/dev|ci` add namespace, secrets, tags.
+`deploy/base` = everything (Postgres, MinIO, API, web, migration Job, report, backup and
+cleanup CronJobs, ingress, NetworkPolicies). `deploy/overlays/dev|ci` add namespace, secrets, tags.
+Backups are kept 14 days in the cluster and copied off-site (`components/offsite-backup`; locally a
+MinIO outside Kubernetes, created by `deploy.sh dev`).
 
 ## CI/CD (GitHub Actions)
 
@@ -64,6 +66,8 @@ kubectl -n observability port-forward svc/grafana 3001:3000   # http://localhost
   movements, client errors, lock wait, Postgres, memory, firing alerts, slow traces, error logs.
 - From a trace, **Logs for this span** opens the matching Loki lines; from a log line,
   **View trace** opens Tempo.
+- Firing alerts go through **Alertmanager** to a receiver (dev: `kubectl -n observability logs deploy/alert-receiver`;
+  Slack/email: see `deploy/observability/config/alertmanager.yaml`).
 - Alert rules: `deploy/observability/config/alerts.yaml`. Collector pipeline:
   `deploy/observability/config/otel-collector.yaml`.
 
@@ -152,8 +156,9 @@ Endpoints marked 🔑 need an `Idempotency-Key` header (e.g. a UUID per click).
 
 | | |
 |---|---|
-| `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me` | 15 min access JWT; refresh token rotated on use |
-| `GET/POST /users` | admin user management |
+| `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me` | 15 min access JWT in JSON; refresh token only in an httpOnly cookie, rotated on use; re-using an old one logs that user out everywhere |
+| `POST /auth/change-password` | any user; other devices are logged out |
+| `GET/POST /users`, `PATCH /users/:id` (role, active), `POST /users/:id/reset-password` | admin; can't change yourself or remove the last admin; takes effect on the next request |
 | `GET/POST /products`, `GET/PATCH/DELETE /products/:id` | SKU, reorder level, stock per warehouse |
 | `GET/POST /warehouses`, `GET/PATCH/DELETE /warehouses/:id` | |
 | `GET/POST /suppliers`, `GET/PATCH/DELETE /suppliers/:id` | |

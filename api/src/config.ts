@@ -27,6 +27,18 @@ const envSchema = z.object({
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(15 * 60),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
 
+  // The refresh token cookie is marked Secure (HTTPS only) in production. Browsers also
+  // accept Secure cookies on http://localhost.
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? process.env.NODE_ENV === 'production' : value === 'true')),
+
+  // Nightly cleanup (src/jobs/cleanup.ts). 0 = keep forever.
+  IDEMPOTENCY_KEY_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
+  SESSION_RETENTION_DAYS: z.coerce.number().int().positive().default(7),
+  AUDIT_LOG_RETENTION_DAYS: z.coerce.number().int().min(0).default(365),
+
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(300),
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(10),
 

@@ -33,10 +33,21 @@ if ! kubectl -n $NS get secret inventory-tls >/dev/null 2>&1; then
   rm -rf "$TMP"
 fi
 
+if [ "$ENV" = dev ]; then
+  echo "==> off-site backup target (a MinIO outside the cluster)"
+  "$ROOT/deploy/scripts/dev-offsite-minio.sh"
+fi
+
 echo "==> applying manifests"
 # Jobs can't be changed once created; remove the old ones so they run again with the new image.
 kubectl -n $NS delete job migrate seed --ignore-not-found
 kubectl apply -k "$ROOT/deploy/overlays/$ENV"
+
+if [ "$ENV" = dev ]; then
+  # The image tag is always "dev", so a rebuilt image doesn't change the Deployment spec and
+  # Kubernetes wouldn't replace the running pods. Restart them so they pick up the new image.
+  kubectl -n $NS rollout restart deployment/api deployment/web >/dev/null
+fi
 
 echo "==> waiting for the rollout"
 kubectl -n $NS rollout status statefulset/postgres --timeout=300s

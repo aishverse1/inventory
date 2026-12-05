@@ -47,7 +47,13 @@ change, then deploy. If data was damaged, restore from backup (section 3).
 ## 3. Backups and restore
 
 - `postgres-backup` CronJob, 02:30 daily: `pg_dump` -> MinIO bucket `backups`
-  (`inventory-YYYYMMDD-HHMMSS.dump`).
+  (`inventory-YYYYMMDD-HHMMSS.dump`). Backups older than **14 days** are deleted from it.
+- Every dump is also copied **off-site** (`deploy/components/offsite-backup`), so losing the
+  cluster doesn't lose the backups. The target comes from the `offsite-backup` Secret; locally it
+  is a MinIO container outside Kubernetes (`deploy/scripts/dev-offsite-minio.sh`, port 9100,
+  30-day expiry rule). For real use point it at S3/R2/B2:
+  `kubectl -n inventory create secret generic offsite-backup --from-literal=MC_HOST_offsite='https://KEY:SECRET@s3.example.com' --from-literal=BUCKET=inventory-backups`
+  and set an expiry rule on that bucket.
 - Back up now: `kubectl -n inventory create job backup-now --from=cronjob/postgres-backup`
 - **Test that backups restore** (safe, uses a separate database): `resilience/restore-drill.sh`
 
@@ -67,7 +73,7 @@ kubectl -n inventory scale deployment/api --replicas=2
 kubectl -n inventory patch cronjob nightly-report -p '{"spec":{"suspend":false}}'
 ```
 
-Retention: backups are never deleted yet. Add a MinIO lifecycle rule before disk fills up.
+To restore from the off-site copy, run the restore with `MC_HOST_store` pointing at the off-site storage.
 
 ## 4. Dashboards and alerts
 
@@ -87,8 +93,11 @@ Server errors (5xx) shown in the web app include a trace id you can paste into G
 | `ApiHighLatencyP95` | p95 > 300 ms for 5 min | check **Lock wait** and **Postgres** panels; slow DB or many writes to one stock row |
 | `StockLockContention` | p95 lock wait > 500 ms | many writes to the same product+warehouse; check for a runaway client or script |
 
-Alerts appear in Prometheus and Grafana only; nothing pages anyone yet (no Alertmanager or
-notification channel configured).
+Firing (and resolved) alerts are sent by **Alertmanager**. In dev they go to a small receiver:
+`kubectl -n observability logs deploy/alert-receiver`. To get them in Slack or email, follow the
+commented examples in `deploy/observability/config/alertmanager.yaml` (put the webhook URL /
+SMTP password in a Secret and mount it). Silence an alert during maintenance in Grafana ->
+Alerting -> Silences (Alertmanager data source).
 
 ## 5. Common problems
 
@@ -99,15 +108,29 @@ notification channel configured).
 | 429 Too Many Requests | rate limit (ingress 50 req/s per IP, API 300/min, login 10/min) | expected under abuse. For load tests use `resilience/use-overlay.sh loadtest`, then `dev` |
 | Browser tests fail at login | login limit (10/min) | run the API with `LOGIN_RATE_LIMIT_PER_MINUTE=1000` for test runs |
 | Job pod `CreateContainerConfigError: secret not found` | Kustomize adds a hash to `inventory-secrets` | reference the hashed name (see `resilience/restore-drill.sh`) |
+| Browser shows old screens after a deploy | pods weren't restarted (tag is always `dev`) | `deploy.sh dev` restarts them now; manually: `kubectl -n inventory rollout restart deployment/web` |
+| Tempo `OOMKilled` after a load test | big trace blocks | blocks are capped at 100 MB and Tempo has 1 GiB; raise further for heavier tests |
 | A pod can't reach Postgres | NetworkPolicy: only pods labelled `postgres-client: "true"` may connect | add the label (only for things that really need the database) |
 
-## 6. Secrets
+## 6. Users and sessions
+
+- Deactivate someone (Users page, or `PATCH /api/users/:id {"active": false}`): they are locked
+  out on their next request and all their sessions end. Role changes also apply immediately.
+- Reset a password (Users page): sets a new one and logs that user out everywhere.
+- "This session was ended for security reasons": an old refresh token was re-used (possible
+  theft), so all of that user's sessions were revoked. They just log in again; check the audit
+  trail for `auth.refresh_reuse_detected`.
+- `nightly-cleanup` CronJob (03:00) deletes idempotency keys after 24 h, finished sessions after
+  7 days, and audit entries after 365 days (`AUDIT_LOG_RETENTION_DAYS`, 0 = keep forever).
+  A retry with the same Idempotency-Key more than 24 h later is treated as a new request.
+
+## 7. Secrets
 
 Dev and CI secrets are in `deploy/overlays/*/kustomization.yaml` (fine for local clusters only).
 For any real environment: keep them in a secret manager, generate a new `JWT_SECRET`
 (32+ random characters; rotating it logs everyone out) and new Postgres/MinIO passwords.
 
-## 7. Resilience tests
+## 8. Resilience tests
 
 See the README section "Edge cases from the PDF". The scripts live in `resilience/`.
 Chaos scripts clean up after themselves (`trap`); afterwards run `resilience/use-overlay.sh dev`

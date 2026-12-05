@@ -7,3 +7,6 @@ storage:
   tsdb:
     out_of_order_time_window: 30m # pushed samples can arrive slightly late
 rule_files: [/etc/prometheus/rules/*.yaml]
+alerting:
+  alertmanagers:
+    - static_configs: [{ targets: [alertmanager:9093] }]

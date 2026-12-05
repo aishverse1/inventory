@@ -1,0 +1,39 @@
+# Nightly cleanup: old idempotency keys, finished sessions, audit entries past retention.
+# Retention is set in inventory-config (see api/src/jobs/cleanup.ts for defaults).
+# Run it now:  kubectl -n inventory create job cleanup-now --from=cronjob/nightly-cleanup
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-cleanup
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: nightly-cleanup, postgres-client: "true" }
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: nightly-cleanup
+              image: inventory-api
+              command: [node, --require, ./dist/telemetry.js, dist/jobs/cleanup.js]
+              envFrom: [{ configMapRef: { name: inventory-config } }]
+              env:
+                - { name: OTEL_SERVICE_NAME, value: nightly-cleanup }
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }

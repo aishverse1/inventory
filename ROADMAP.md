@@ -113,6 +113,18 @@ The seeded check also exposed two gaps in the security job, both fixed: it stopp
 
 Left open (not in the PDF's scope): alert notifications (Alertmanager), backup retention, persistent volumes for the observability backends, NetworkPolicies for the `observability` namespace, a real secret manager, enforced branch protection (needs GitHub Pro or a public repo), and replacing the retired ingress-nginx before production.
 
+## Phase 9 — Improvements after review ✅
+- [x] Backups: 14-day retention in the cluster + every dump copied off-site (outside Kubernetes), 30-day expiry there
+- [x] Alert notifications: Alertmanager -> receiver (Slack/email ready to plug in)
+- [x] Nightly cleanup job: idempotency keys (24 h), finished sessions (7 days), audit log (365 days, configurable)
+- [x] Refresh token moved to an httpOnly, SameSite=Strict cookie; reuse of an old token revokes all the user's sessions (with a 10 s grace for two tabs)
+- [x] User management: role change, deactivate/reactivate, admin password reset, change own password; can't lock out the last admin; every request checks the user so changes apply immediately
+- [x] Browser tests check the app is running first, with a clear message
+
+**Done when:** ✅ API 75 tests (98.9% line coverage), web 8, browser 8 (through the cluster ingress); on minikube a backup landed in the off-site MinIO, the cleanup job ran, and scaling the API to 0 delivered a *firing* then a *resolved* notification to the receiver.
+
+Found and fixed on the way: `deploy.sh dev` didn't restart pods when only the image changed (the browser tests caught the stale UI); Tempo was OOM-killed packing the load-test traces into a block; a deactivated user saw "Only admins can do this" instead of the real reason.
+
 ---
 
 ## Tools
