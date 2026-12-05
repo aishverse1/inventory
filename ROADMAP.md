@@ -89,13 +89,17 @@ Notes: alerts show in Prometheus/Grafana but aren't sent anywhere yet (no Alertm
 
 Note: a failing PR shows red, but GitHub only *enforces* "checks must pass before merge" on private repos with GitHub Pro (or on public repos). All third-party actions are pinned to commit SHAs.
 
-## Phase 7 — Testing layer 2: resilience ⬜
+## Phase 7 — Testing layer 2: resilience ✅
 - [x] Playwright end-to-end: login, add product, move stock (`e2e/`, 6 tests; written early in Phase 2)
-- [ ] k6 load test: p95 under 300 ms at 200 requests/s
-- [ ] Chaos: delete the Postgres pod mid-test (expect 503 → retry succeeds, no data lost)
-- [ ] Chaos: add network delay (expect lock wait in spans + p95 alert fires)
+- [x] k6 load test: p95 under 300 ms at 200 requests/s
+- [x] Chaos: delete the Postgres pod mid-test (expect 503 → retry succeeds, no data lost)
+- [x] Chaos: add network delay (expect lock wait in spans + p95 alert fires)
 
-**Done when:** all edge cases on page 5 of the PDF have a passing test.
+- [x] Spike test with normal limits (429, no 5xx) and "report runs twice" check
+
+**Done when:** ✅ every edge case on page 5 has a passing test (table in README), except the seeded vulnerability, which is Phase 8. Results: 200 req/s → p95 3.5 ms, 0% errors; Postgres killed mid-writes → 900/900 writes recorded exactly once; +100 ms DB delay → lock wait rose, p95 alert fired, no errors or data damage.
+
+Notes: k6 runs inside the cluster (`resilience/run-k6.sh`) because a port-forward can't carry 200 req/s. Load and chaos tests use the `loadtest` overlay (rate limits raised, since all traffic comes from one IP); the limiter is tested separately. With the 100 ms delay, one hot stock row handles only ~1 write/s (each write holds the lock for ~10 DB round trips), so latency reaches seconds: correct but slow, and exactly what the alert is for.
 
 ## Phase 8 — Hardening and handover ⬜
 - [ ] Seeded vulnerability: add a known-bad dependency/secret and confirm the pipeline fails

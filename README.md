@@ -161,15 +161,30 @@ Endpoints marked 🔑 need an `Idempotency-Key` header (e.g. a UUID per click).
 
 Outside `/api` (cluster-internal): `GET /health/live`, `GET /health/ready`, `GET /metrics`.
 
-## Edge cases from the PDF and where they're handled
+## Edge cases from the PDF and how each is proven
 
-| Edge case | Handled in | Test |
-|---|---|---|
-| Two people remove the last item | `SELECT … FOR UPDATE` in `stock.service.ts` + `CHECK (quantity >= 0)` | `concurrency.test.ts` (100 racing removals) |
-| Double-click / retry | `lib/idempotency.ts` (key saved in the same transaction) | `stock.test.ts` → idempotency |
-| Code bug tries to go negative | DB constraint → 409 (`lib/errors.ts`) | `stock.test.ts` |
-| Postgres dies mid-request | transaction rolls back → 503 + `Retry-After`; retry with same key | `errors.test.ts` (chaos test comes with k8s) |
-| Opposite transfers deadlock | rows always locked in warehouse-id order | `concurrency.test.ts` |
-| Schema change | numbered migrations, advisory-locked runner, run as a Job | `migrations.test.ts` |
-| Abuse | `express-rate-limit` → 429 (plus ingress limit later) | |
-| Stolen/expired token | 15 min JWT, refresh rotation, role check on every route | `auth.test.ts`, `unit/auth.test.ts` |
+| Edge case | How it's handled | Proven by | Result |
+|---|---|---|---|
+| Two people remove the last item at once | `SELECT … FOR UPDATE` + `CHECK (quantity >= 0)` | `api/test/integration/concurrency.test.ts` | 100 racing removals: exactly 50 succeed, floor 0 |
+| Double-click or network retry | Idempotency key saved in the same transaction | `stock.test.ts` (idempotency), `web/src/lib/http.test.ts` | repeat returns saved result, one write |
+| Code bug tries to go negative | DB constraint → rollback → 409 | `stock.test.ts` | Postgres refuses (`23514`) |
+| Postgres pod dies mid-request | 503 + retry with same key; StatefulSet volume | `resilience/chaos-kill-postgres.sh` | 900/900 writes, each in the ledger exactly once, 0 gave up |
+| Report runs twice | CronJob `concurrencyPolicy: Forbid`, one run per schedule | `resilience/report-twice.sh` | 2 manual runs → 2 distinct report rows |
+| Schema change breaks the API | Migration Job + API init container waits for it | `migrations.test.ts`, every deploy | all migrations applied, re-run is a no-op |
+| Abuse or traffic spike | Rate limit at ingress and API → 429 | `load/spike.js` (normal limits) | 300 req/s: 5,402 × 429, 0 × 5xx |
+| Load target | p95 < 300 ms at 200 req/s | `load/load.js` (raised limits) | 24,003 requests, 0% errors, p95 3.5 ms (writes 6.3 ms) |
+| Stolen or expired token | 15 min JWT, refresh rotation, role check per route | `unit/auth.test.ts`, `auth.test.ts` | 401/403 as expected |
+| Slow database / lock contention | lock wait metric + spans, p95 alert | `resilience/chaos-network-delay.sh` | +100 ms on Postgres: lock wait up, `ApiHighLatencyP95` fired, no errors, data consistent |
+| Vulnerable dependency or leaked secret | gitleaks, Semgrep, npm audit, Trivy in CI | CI on every PR / merge | gates caught and fixed 4 real issues (Phase 6); seeded test in Phase 8 |
+
+Run the resilience tests (minikube, app + observability deployed):
+
+```bash
+resilience/report-twice.sh
+resilience/run-k6.sh spike.js                     # normal limits
+resilience/use-overlay.sh loadtest                # raise limits: k6 runs from one IP
+resilience/run-k6.sh load.js RATE=200 DURATION=2m
+resilience/chaos-kill-postgres.sh
+resilience/chaos-network-delay.sh                 # ~8 min: waits for the alert
+resilience/use-overlay.sh dev                     # back to normal
+```

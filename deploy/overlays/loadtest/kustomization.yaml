@@ -1,0 +1,16 @@
+# The dev deployment with rate limits raised, so load and chaos tests (all coming from one
+# k6 pod, i.e. one IP) measure capacity instead of hitting the limiter.
+# The limiter itself is tested separately with load/spike.js against the normal dev overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../dev]
+configMapGenerator:
+  - name: inventory-config
+    behavior: merge
+    literals: [RATE_LIMIT_PER_MINUTE=1000000, LOGIN_RATE_LIMIT_PER_MINUTE=1000]
+patches:
+  - target: { kind: Ingress, name: inventory }
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1limit-rps
+        value: "5000"

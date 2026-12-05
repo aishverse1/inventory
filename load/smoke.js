@@ -3,12 +3,10 @@
 //   k6 run load/smoke.js        (expects the ingress on https://inventory.local:8443)
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-
-const BASE = __ENV.BASE_URL || 'https://inventory.local:8443';
+import { auth, BASE, baseOptions, login, VIEWER } from './lib.js';
 
 export const options = {
-  hosts: { 'inventory.local': '127.0.0.1' }, // no /etc/hosts edit needed
-  insecureSkipTLSVerify: true, // self-signed certificate
+  ...baseOptions,
   vus: 10,
   duration: '30s',
   thresholds: {
@@ -18,17 +16,11 @@ export const options = {
 };
 
 export function setup() {
-  const res = http.post(
-    `${BASE}/api/auth/login`,
-    JSON.stringify({ email: 'viewer@example.com', password: 'viewer-password-123' }),
-    { headers: { 'Content-Type': 'application/json' } },
-  );
-  check(res, { 'logged in': (r) => r.status === 200 });
-  return { token: res.json('accessToken') };
+  return { token: login(...VIEWER) };
 }
 
 export default function ({ token }) {
-  const params = { headers: { Authorization: `Bearer ${token}` } };
+  const params = auth(token);
   check(http.get(`${BASE}/api/stock/levels`, params), { 'stock levels 200': (r) => r.status === 200 });
   check(http.get(`${BASE}/api/products`, params), { 'products 200': (r) => r.status === 200 });
   sleep(1);
