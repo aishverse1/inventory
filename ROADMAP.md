@@ -7,8 +7,8 @@ Status: ✅ done · 🟡 in progress · ⬜ not started
 
 ---
 
-## Phase 0 — Project setup 🟡
-- [ ] `git init`, root `.gitignore`, first commit — *on hold: you said "not yet"*
+## Phase 0 — Project setup ✅
+- [x] `git init`, root `.gitignore`, first commit; private repo github.com/aishverse1/inventory
 - [ ] Monorepo layout: `api/`, `web/`, `deploy/`, `observability/`, `tests/`, `.github/`
 - [x] Container runtime working on this Mac (Colima: 4 CPU, 8 GB RAM, 60 GB disk)
 - [x] All tools installed (see table at the bottom)
@@ -80,12 +80,14 @@ Notes: the `ci` overlay renders but is first run on kind in Phase 6. Dev secrets
 
 Notes: alerts show in Prometheus/Grafana but aren't sent anywhere yet (no Alertmanager/notification channel). Backends keep data on emptyDir (lost on pod restart), fine for dev. The `observability` namespace has no NetworkPolicies yet. Browser and API clocks differ slightly, so the browser span can look offset in the trace timeline.
 
-## Phase 6 — CI/CD (GitHub Actions) ⬜
-- [ ] On every PR: lint, typecheck, unit + integration (real Postgres), gitleaks, Semgrep, npm audit
-- [ ] On merge to main: build one image per service, Trivy scan (fail on high/critical), push to GHCR tagged by commit
-- [ ] Deploy check: spin up kind in Actions, apply `ci` overlay, Playwright smoke test, short k6 run
+## Phase 6 — CI/CD (GitHub Actions) ✅
+- [x] On every PR: lint, typecheck, unit + integration (real Postgres), gitleaks, Semgrep, npm audit
+- [x] On merge to main: build one image per service, Trivy scan (fail on high/critical), push to GHCR tagged by commit
+- [x] Deploy check: spin up kind in Actions, apply `ci` overlay, Playwright smoke test, short k6 run
 
-**Done when:** a PR with a failing test or a leaked secret is blocked.
+**Done when:** ✅ both workflows green on main: PR checks (API 65 tests, web, gitleaks/Semgrep/npm audit) and build → Trivy → GHCR → kind deploy (NetworkPolicy check, 6/6 Playwright, k6: 601 requests, 0% errors, p95 15ms). The gates caught real problems on the way: a high-severity CVE via the `minio` npm client (replaced with the AWS S3 client), npm and outdated Alpine packages in the images (removed/upgraded), nginx headers dropped on /assets (Semgrep), and a report job that failed (and would retry, duplicating reports) when the collector was unreachable.
+
+Note: a failing PR shows red, but GitHub only *enforces* "checks must pass before merge" on private repos with GitHub Pro (or on public repos). All third-party actions are pinned to commit SHAs.
 
 ## Phase 7 — Testing layer 2: resilience ⬜
 - [x] Playwright end-to-end: login, add product, move stock (`e2e/`, 6 tests; written early in Phase 2)

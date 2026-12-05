@@ -12,7 +12,7 @@ nightly reports and an audit trail. Built to the architecture in `inventory.pdf`
 | Docker images + `docker compose` full stack | done |
 | `deploy/` Kubernetes (minikube + Calico), Kustomize, NetworkPolicy, CronJobs | done |
 | `deploy/observability` OTel Collector, Prometheus, Loki, Tempo, Grafana | done |
-| `.github/workflows` CI/CD + security gates, k6, Playwright | next |
+| `.github/workflows` CI/CD + security gates, kind deploy check, k6 smoke | done |
 
 ## Run everything with Docker
 
@@ -36,6 +36,17 @@ kubectl -n inventory create job backup-now --from=cronjob/postgres-backup
 
 `deploy/base` = everything (Postgres, MinIO, API, web, migration Job, report + backup
 CronJobs, ingress, NetworkPolicies). `deploy/overlays/dev|ci` add namespace, secrets, tags.
+
+## CI/CD (GitHub Actions)
+
+| Workflow | When | What |
+|---|---|---|
+| `pr-checks.yml` | every PR and push to main | API lint/typecheck/tests (Testcontainers Postgres, 80% coverage), web lint/typecheck/tests/build, gitleaks, Semgrep, npm audit (high+) |
+| `main.yml` | push to main | build api + web images → Trivy (fail on high/critical) → push `ghcr.io/<owner>/inventory-{api,web}:<sha>` → kind cluster, `ci` overlay, NetworkPolicy check, Playwright, k6 smoke |
+
+Run the same gates locally: `gitleaks git .`, `semgrep scan --config p/default --error .`,
+`npm audit --audit-level=high`, `trivy image --severity HIGH,CRITICAL --ignore-unfixed <image>`,
+`actionlint`.
 
 ## Observability
 
