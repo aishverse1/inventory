@@ -1,0 +1,43 @@
+# SLO alerts. Shown in Grafana (Alerting > Alert rules) and at Prometheus /alerts.
+groups:
+  - name: inventory-api-slo
+    rules:
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(http_request_duration_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: More than 1% of API requests are failing with 5xx
+
+      - alert: ApiHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{route!~"/health.*|/metrics|unmatched"}[5m]))
+          ) > 0.3
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: API p95 latency is above 300ms (the target from the load test)
+
+      - alert: StockLockContention
+        expr: histogram_quantile(0.95, sum by (le) (rate(stock_lock_wait_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: Requests wait more than 500ms (p95) for stock row locks
+
+      - alert: ApiDown
+        expr: absent(up{job="api"} == 1)
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: No API pod is being scraped successfully
+
+      - alert: PostgresDown
+        expr: absent(postgresql_backends)
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: The collector cannot read Postgres statistics

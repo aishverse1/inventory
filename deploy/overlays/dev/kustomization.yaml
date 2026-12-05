@@ -1,0 +1,21 @@
+# Local cluster on minikube (+ Calico). Deploy with: deploy/scripts/deploy.sh dev
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: inventory
+resources: [namespace.yaml, ../../base]
+components: [../../components/demo-data]
+images:
+  - { name: inventory-api, newTag: dev }
+  - { name: inventory-web, newTag: dev }
+# Development-only values. Real environments must get these from a secret manager,
+# never from a file in git.
+secretGenerator:
+  - name: inventory-secrets
+    literals:
+      - POSTGRES_PASSWORD=dev-postgres-password
+      - DATABASE_URL=postgres://inventory:dev-postgres-password@postgres:5432/inventory
+      - JWT_SECRET=dev-jwt-secret-change-me-0123456789abcdef
+      - MINIO_ROOT_USER=inventory
+      - MINIO_ROOT_PASSWORD=dev-minio-password
+      - SEED_ADMIN_PASSWORD=admin-password-123
+      - SEED_VIEWER_PASSWORD=viewer-password-123

@@ -1,0 +1,27 @@
+# Throwaway cluster on kind inside GitHub Actions: one replica each, smaller footprint,
+# higher API rate limits because the browser and load tests all come from one IP.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: inventory
+resources: [namespace.yaml, ../../base]
+components: [../../components/demo-data]
+images:
+  - { name: inventory-api, newTag: ci }
+  - { name: inventory-web, newTag: ci }
+replicas:
+  - { name: api, count: 1 }
+  - { name: web, count: 1 }
+configMapGenerator:
+  - name: inventory-config
+    behavior: merge
+    literals: [LOGIN_RATE_LIMIT_PER_MINUTE=1000, RATE_LIMIT_PER_MINUTE=100000]
+secretGenerator:
+  - name: inventory-secrets
+    literals:
+      - POSTGRES_PASSWORD=ci-postgres-password
+      - DATABASE_URL=postgres://inventory:ci-postgres-password@postgres:5432/inventory
+      - JWT_SECRET=ci-jwt-secret-not-for-production-0123456789
+      - MINIO_ROOT_USER=inventory
+      - MINIO_ROOT_PASSWORD=ci-minio-password
+      - SEED_ADMIN_PASSWORD=admin-password-123
+      - SEED_VIEWER_PASSWORD=viewer-password-123

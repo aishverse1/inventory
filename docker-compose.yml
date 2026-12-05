@@ -1,0 +1,85 @@
+# The whole app on one machine:
+#   docker compose up --build          -> http://localhost:8080  (admin@example.com / admin-password-123)
+#   docker compose run --rm report     -> run the nightly report job once
+#   docker compose down -v             -> stop and delete the data
+#
+# For API development, run only the dependencies:  docker compose up -d postgres minio
+x-api-env: &api-env
+  DATABASE_URL: postgres://inventory:inventory@postgres:5432/inventory
+  JWT_SECRET: local-compose-secret-change-me-0123456789abcdef
+  MINIO_ENDPOINT: minio
+  MINIO_ACCESS_KEY: minioadmin
+  MINIO_SECRET_KEY: minioadmin
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inventory
+      POSTGRES_PASSWORD: inventory
+      POSTGRES_DB: inventory
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventory"]
+      interval: 2s
+      retries: 30
+
+  minio:
+    # The official minio/minio image is no longer published; Chainguard builds MinIO from source.
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio-data:/data]
+
+  migrate:
+    build: ./api
+    command: ["node", "dist/db/migrate.js"]
+    environment: *api-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  seed:
+    build: ./api
+    command: ["node", "dist/db/seed.js", "--demo"]
+    environment:
+      <<: *api-env
+      SEED_ADMIN_EMAIL: admin@example.com
+      SEED_ADMIN_PASSWORD: admin-password-123
+      SEED_VIEWER_EMAIL: viewer@example.com
+      SEED_VIEWER_PASSWORD: viewer-password-123
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    build: ./api
+    environment: *api-env
+    read_only: true # same as Kubernetes: nothing may write to the container's disk
+    ports: ["3000:3000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      minio: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health/ready"]
+      interval: 5s
+
+  web:
+    build: ./web
+    read_only: true
+    tmpfs: [/tmp] # nginx's only writable place (pid file, temp buffers)
+    ports: ["8080:8080"]
+    depends_on: [api]
+
+  report:
+    build: ./api
+    command: ["node", "--require", "./dist/telemetry.js", "dist/jobs/nightlyReport.js"]
+    environment: *api-env
+    profiles: [jobs] # not started by "up"; run with: docker compose run --rm report
+    depends_on: [postgres, minio]
+
+volumes:
+  postgres-data:
+  minio-data:

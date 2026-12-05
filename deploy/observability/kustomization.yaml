@@ -1,0 +1,21 @@
+# Observability stack for the dev cluster: OTel Collector -> Prometheus, Loki, Tempo -> Grafana.
+# Deploy: deploy/scripts/deploy-observability.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+labels:
+  - pairs: { app.kubernetes.io/part-of: observability }
+resources: [namespace.yaml, otel-collector.yaml, backends.yaml, grafana.yaml]
+configMapGenerator: # config files live in ./config and ./dashboards as normal files
+  - { name: otel-collector-config, files: [config.yaml=config/otel-collector.yaml] }
+  - { name: prometheus-config, files: [prometheus.yaml=config/prometheus.yaml] }
+  - { name: prometheus-rules, files: [alerts.yaml=config/alerts.yaml] }
+  - { name: loki-config, files: [loki.yaml=config/loki.yaml] }
+  - { name: tempo-config, files: [tempo.yaml=config/tempo.yaml] }
+  - name: grafana-provisioning
+    files: [datasources.yaml=config/grafana-datasources.yaml, dashboards.yaml=config/grafana-dashboards.yaml]
+  - { name: grafana-dashboards, files: [dashboards/inventory.json] }
+# Dev-only values (same Postgres password as deploy/overlays/dev).
+secretGenerator:
+  - name: observability-secrets
+    literals: [POSTGRES_PASSWORD=dev-postgres-password, GRAFANA_ADMIN_PASSWORD=admin]

@@ -1,0 +1,8 @@
+# Throwaway cluster for CI (GitHub Actions). kind's default network plugin enforces
+# NetworkPolicies, so the policy check runs in CI too.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true" # the kind flavour of ingress-nginx runs on nodes with this label

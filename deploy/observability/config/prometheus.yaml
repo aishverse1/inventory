@@ -1,0 +1,9 @@
+# Prometheus does not scrape anything itself: the OTel Collector pushes metrics to it over OTLP.
+global:
+  evaluation_interval: 30s
+otlp:
+  promote_resource_attributes: [k8s.namespace.name, k8s.pod.name]
+storage:
+  tsdb:
+    out_of_order_time_window: 30m # pushed samples can arrive slightly late
+rule_files: [/etc/prometheus/rules/*.yaml]

@@ -1,0 +1,86 @@
+# The single telemetry pipeline: everything goes in here, then out to the right backend.
+#   traces  (API, jobs, browser via OTLP)          -> Tempo
+#   metrics (API /metrics scrape, Postgres stats)  -> Prometheus
+#   logs    (every container in "inventory")       -> Loki
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+  # Scrape the API pods' /metrics (prom-client) every 15s.
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: api
+          scrape_interval: 15s
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces: { names: [inventory] }
+          relabel_configs:
+            - { source_labels: [__meta_kubernetes_pod_label_app], regex: api, action: keep }
+            - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: http, action: keep }
+            - { source_labels: [__meta_kubernetes_pod_name], target_label: pod }
+
+  # Postgres health: connections, database size, commits/rollbacks, locks...
+  postgresql:
+    endpoint: postgres.inventory.svc.cluster.local:5432
+    username: inventory
+    password: ${env:POSTGRES_PASSWORD}
+    databases: [inventory]
+    collection_interval: 30s
+    tls: { insecure: true }
+
+  # Container log files on the node (JSON lines from pino, plus nginx/postgres text logs).
+  filelog:
+    include: [/var/log/pods/inventory_*/*/*.log]
+    start_at: end
+    include_file_path: true
+    operators:
+      - type: container # understands the container runtime log format and adds k8s.* attributes
+
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+  batch: {}
+
+  # Add pod/namespace/deployment names to every trace span.
+  k8sattributes:
+    extract:
+      metadata: [k8s.namespace.name, k8s.pod.name, k8s.deployment.name, k8s.node.name]
+
+  transform/logs:
+    log_statements:
+      # Name the service after the container (api, web, nightly-report...).
+      - context: resource
+        statements:
+          - set(attributes["service.name"], attributes["k8s.container.name"])
+      # pino writes JSON: lift trace_id/span_id/level out of it so logs link to traces.
+      - context: log
+        conditions: ['IsMatch(body, "^\\{")']
+        statements:
+          - merge_maps(cache, ParseJSON(body), "upsert")
+          - set(trace_id.string, cache["trace_id"]) where cache["trace_id"] != nil
+          - set(span_id.string, cache["span_id"]) where cache["span_id"] != nil
+          - set(severity_text, "error") where cache["level"] != nil and cache["level"] >= 50
+          - set(severity_text, "warn") where cache["level"] == 40
+          - set(severity_text, "info") where cache["level"] == 30
+
+exporters:
+  otlphttp/tempo: { endpoint: http://tempo:4318 }
+  otlphttp/loki: { endpoint: http://loki:3100/otlp }
+  otlphttp/prometheus: { endpoint: http://prometheus:9090/api/v1/otlp }
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlphttp/tempo]
+    metrics:
+      receivers: [otlp, prometheus, postgresql]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/prometheus]
+    logs:
+      receivers: [filelog]
+      processors: [memory_limiter, transform/logs, batch]
+      exporters: [otlphttp/loki]

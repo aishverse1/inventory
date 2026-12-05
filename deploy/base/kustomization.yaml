@@ -1,0 +1,18 @@
+# Everything the app needs, environment-neutral. Overlays add the namespace, secrets,
+# image tags and hostnames.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: inventory }
+resources:
+  - config.yaml
+  - postgres.yaml
+  - minio.yaml
+  - migrate-job.yaml
+  - api.yaml
+  - web.yaml
+  - report-cronjob.yaml
+  - backup-cronjob.yaml
+  - ingress.yaml
+  - browser-traces.yaml
+  - network-policies.yaml

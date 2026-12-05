@@ -1,0 +1,15 @@
+# Non-secret settings for the API and jobs. Secrets (passwords, JWT key) come from the
+# `inventory-secrets` Secret created by each overlay.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inventory-config
+data:
+  NODE_ENV: production
+  LOG_LEVEL: info
+  MINIO_ENDPOINT: minio
+  MINIO_PORT: "9000"
+  REPORTS_BUCKET: reports
+  # Traces go to the OTel Collector (deploy/observability). If it isn't deployed,
+  # spans are dropped quietly and the app works normally.
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.observability.svc.cluster.local:4318

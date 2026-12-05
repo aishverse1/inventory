@@ -1,0 +1,67 @@
+# Nightly database backup: pg_dump -> MinIO bucket "backups".
+#   1. init container (postgres image) writes the dump to a shared scratch volume
+#   2. init container (mc) makes sure the bucket exists
+#   3. main container (mc) uploads the dump
+# Run it now:  kubectl -n inventory create job backup-manual --from=cronjob/postgres-backup
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+spec:
+  schedule: "30 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: postgres-backup, postgres-client: "true", minio-client: "true" }
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          enableServiceLinks: false # stop Kubernetes injecting e.g. MINIO_PORT=tcp://... from Service names
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+          initContainers:
+            - name: dump
+              image: postgres:16-alpine
+              command:
+                - sh
+                - -c
+                - pg_dump --format=custom --file="/backup/inventory-$(date -u +%Y%m%d-%H%M%S).dump" "$DATABASE_URL"
+              env:
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+              securityContext: &locked-down
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts: [{ name: backup, mountPath: /backup }]
+            - name: make-bucket
+              image: cgr.dev/chainguard/minio-client:latest
+              args: [--config-dir, /tmp/mc, mb, --ignore-existing, store/backups]
+              env: &mc-env
+                - name: MINIO_USER
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_USER } }
+                - name: MINIO_PASSWORD
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_PASSWORD } }
+                - name: MC_HOST_store # tells mc how to reach "store"
+                  value: http://$(MINIO_USER):$(MINIO_PASSWORD)@minio:9000
+              securityContext: *locked-down
+              volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          containers:
+            - name: upload
+              image: cgr.dev/chainguard/minio-client:latest
+              args: [--config-dir, /tmp/mc, cp, --recursive, /backup/, store/backups/]
+              env: *mc-env
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext: *locked-down
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - { name: backup, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }

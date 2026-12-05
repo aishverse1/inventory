@@ -1,0 +1,4 @@
+# Optional: creates the admin + viewer accounts and sample data (dev and CI only, never production).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [seed-job.yaml]

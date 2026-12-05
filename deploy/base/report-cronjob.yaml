@@ -1,0 +1,42 @@
+# Nightly stock report -> MinIO. Kubernetes starts one run per schedule; Forbid stops overlaps.
+# Run it now:  kubectl -n inventory create job report-manual --from=cronjob/nightly-report
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-report
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: nightly-report, postgres-client: "true", minio-client: "true" }
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          enableServiceLinks: false # stop Kubernetes injecting e.g. MINIO_PORT=tcp://... from Service names
+          securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: nightly-report
+              image: inventory-api
+              command: [node, --require, ./dist/telemetry.js, dist/jobs/nightlyReport.js]
+              envFrom: [{ configMapRef: { name: inventory-config } }]
+              env:
+                - { name: OTEL_SERVICE_NAME, value: nightly-report }
+                - name: DATABASE_URL
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+                - name: MINIO_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_USER } }
+                - name: MINIO_SECRET_KEY
+                  valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_PASSWORD } }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }

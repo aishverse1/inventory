@@ -1,0 +1,32 @@
+# Lets the web app send its browser spans to the OTel Collector over the same HTTPS origin:
+#   https://inventory.local/otlp/v1/traces  ->  otel-collector.observability:4318/v1/traces
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+spec:
+  type: ExternalName # an alias for the collector Service in the observability namespace
+  externalName: otel-collector.observability.svc.cluster.local
+  ports: [{ name: otlp-http, port: 4318 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: browser-traces
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/proxy-body-size: 512k
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [inventory.local]
+      secretName: inventory-tls
+  rules:
+    - host: inventory.local
+      http:
+        paths:
+          - path: /otlp(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: { service: { name: otel-collector, port: { name: otlp-http } } }

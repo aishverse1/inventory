@@ -1,0 +1,40 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: seed, postgres-client: "true" }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false # stop Kubernetes injecting e.g. MINIO_PORT=tcp://... from Service names
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: wait-for-migrations
+          image: inventory-api
+          command: [node, dist/db/migrate.js, --wait]
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: seed
+          image: inventory-api
+          command: [node, dist/db/seed.js, --demo]
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+            - { name: SEED_ADMIN_EMAIL, value: admin@example.com }
+            - { name: SEED_VIEWER_EMAIL, value: viewer@example.com }
+            - name: SEED_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: SEED_ADMIN_PASSWORD } }
+            - name: SEED_VIEWER_PASSWORD
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: SEED_VIEWER_PASSWORD } }
+          securityContext: *locked-down

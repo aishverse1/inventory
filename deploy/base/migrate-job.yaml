@@ -1,0 +1,31 @@
+# Applies database migrations. Runs on every deploy (deploy.sh deletes the old Job first).
+# API pods wait in an init container until this has finished.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 10 # Postgres may still be starting
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: migrate, postgres-client: "true" }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false # stop Kubernetes injecting e.g. MINIO_PORT=tcp://... from Service names
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: inventory-api
+          command: [node, dist/db/migrate.js]
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

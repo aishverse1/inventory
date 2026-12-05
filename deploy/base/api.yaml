@@ -1,0 +1,73 @@
+# The Express API: stateless, so it can run several replicas behind one Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector: { app: api }
+  ports: [{ name: http, port: 3000, targetPort: http }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: api }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # never drop below full capacity during a deploy
+  template:
+    metadata:
+      labels:
+        app: api
+        postgres-client: "true" # allowed through the Postgres NetworkPolicy
+        minio-client: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false # stop Kubernetes injecting e.g. MINIO_PORT=tcp://... from Service names
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        # Don't start until the migration Job has brought the schema up to date.
+        - name: wait-for-migrations
+          image: inventory-api
+          command: [node, dist/db/migrate.js, --wait]
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: &locked-down
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: api
+          image: inventory-api
+          ports: [{ name: http, containerPort: 3000 }]
+          envFrom: [{ configMapRef: { name: inventory-config } }]
+          env:
+            - { name: OTEL_SERVICE_NAME, value: api }
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: DATABASE_URL } }
+            - name: JWT_SECRET
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: JWT_SECRET } }
+            - name: MINIO_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_USER } }
+            - name: MINIO_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: inventory-secrets, key: MINIO_ROOT_PASSWORD } }
+          readinessProbe: # only receive traffic when the database is reachable
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          livenessProbe: # restart if the process hangs
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            # Give the Service time to stop routing here before SIGTERM starts the shutdown.
+            preStop: { exec: { command: [sleep, "5"] } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          securityContext: *locked-down
