@@ -101,13 +101,17 @@ Note: a failing PR shows red, but GitHub only *enforces* "checks must pass befor
 
 Notes: k6 runs inside the cluster (`resilience/run-k6.sh`) because a port-forward can't carry 200 req/s. Load and chaos tests use the `loadtest` overlay (rate limits raised, since all traffic comes from one IP); the limiter is tested separately. With the 100 ms delay, one hot stock row handles only ~1 write/s (each write holds the lock for ~10 DB round trips), so latency reaches seconds: correct but slow, and exactly what the alert is for.
 
-## Phase 8 — Hardening and handover ⬜
-- [ ] Seeded vulnerability: add a known-bad dependency/secret and confirm the pipeline fails
-- [ ] Backup restore drill (restore a `pg_dump` from MinIO)
-- [ ] Runbook: how to deploy, roll back, restore, read the dashboards
-- [ ] Final README pass
+## Phase 8 — Hardening and handover ✅
+- [x] Seeded vulnerability: add a known-bad dependency/secret and confirm the pipeline fails
+- [x] Backup restore drill (restore a `pg_dump` from MinIO)
+- [x] Runbook: how to deploy, roll back, restore, read the dashboards
+- [x] Final README pass
 
-**Done when:** someone new can run, deploy and debug the system from the docs alone.
+**Done when:** ✅ the seeded PR (#1: lodash 4.17.20 + a fake AWS key) failed on gitleaks, Semgrep and npm audit and was closed unmerged; the restore drill restored the newest backup into a separate database with all 12 tables matching live; [docs/RUNBOOK.md](docs/RUNBOOK.md) covers start-up, deploy, rollback, real restore, every alert and the problems hit during the build.
+
+The seeded check also exposed two gaps in the security job, both fixed: it stopped at the first failing scanner (now every scanner runs), and gitleaks scanned *every* branch, so the seeded branch turned `main` red (now it scans only the commit under test).
+
+Left open (not in the PDF's scope): alert notifications (Alertmanager), backup retention, persistent volumes for the observability backends, NetworkPolicies for the `observability` namespace, a real secret manager, enforced branch protection (needs GitHub Pro or a public repo), and replacing the retired ingress-nginx before production.
 
 ---
 

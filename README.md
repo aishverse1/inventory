@@ -1,18 +1,22 @@
 # Inventory management
 
-Express + Postgres API for products, warehouses, stock movements, transfers, purchasing,
-nightly reports and an audit trail. Built to the architecture in `inventory.pdf`
-(the PDF's NestJS API is replaced by **Express**).
+Inventory management system: products, warehouses, stock movements (a ledger that never goes
+below zero), transfers, purchasing, nightly reports, audit trail, with admin and viewer roles.
+Built to the architecture in `inventory.pdf`, with **Express** in place of the PDF's NestJS.
 
-| Part | Status |
-|---|---|
-| `api/` Express API, migrations, report job, tests | done |
-| `web/` React + TanStack Query + Tailwind/shadcn | done |
-| `e2e/` Playwright browser tests | started (6 tests) |
-| Docker images + `docker compose` full stack | done |
-| `deploy/` Kubernetes (minikube + Calico), Kustomize, NetworkPolicy, CronJobs | done |
-| `deploy/observability` OTel Collector, Prometheus, Loki, Tempo, Grafana | done |
-| `.github/workflows` CI/CD + security gates, kind deploy check, k6 smoke | done |
+- **[ROADMAP.md](ROADMAP.md)**: what was built, phase by phase, and how each phase was verified
+- **[docs/RUNBOOK.md](docs/RUNBOOK.md)**: deploy, roll back, restore a backup, respond to alerts
+
+```
+api/            Express + Postgres API, migrations, nightly report job, unit/integration tests
+web/            React app (TanStack Query, Tailwind + shadcn/ui), browser tracing
+e2e/            Playwright browser tests
+load/           k6 scripts: smoke, load (200 req/s), spike, chaos writes
+resilience/     chaos tests, restore drill, report-twice check, in-cluster k6 runner
+deploy/         Kustomize: base, overlays (dev = minikube, ci = kind, loadtest), observability
+.github/        CI: PR checks + security gates; build, Trivy, GHCR, kind deploy check
+docker-compose.yml   the whole app on one machine
+```
 
 ## Run everything with Docker
 
@@ -44,7 +48,8 @@ CronJobs, ingress, NetworkPolicies). `deploy/overlays/dev|ci` add namespace, sec
 | `pr-checks.yml` | every PR and push to main | API lint/typecheck/tests (Testcontainers Postgres, 80% coverage), web lint/typecheck/tests/build, gitleaks, Semgrep, npm audit (high+) |
 | `main.yml` | push to main | build api + web images → Trivy (fail on high/critical) → push `ghcr.io/<owner>/inventory-{api,web}:<sha>` → kind cluster, `ci` overlay, NetworkPolicy check, Playwright, k6 smoke |
 
-Run the same gates locally: `gitleaks git .`, `semgrep scan --config p/default --error .`,
+Every scanner runs even if an earlier one fails, so one run lists every finding. gitleaks scans
+only the history of the commit under test. Run the same gates locally: `gitleaks git . --log-opts=HEAD`, `semgrep scan --config p/default --error .`,
 `npm audit --audit-level=high`, `trivy image --severity HIGH,CRITICAL --ignore-unfixed <image>`,
 `actionlint`.
 
@@ -110,9 +115,10 @@ npx playwright test         # needs the API (started with LOGIN_RATE_LIMIT_PER_M
                             # and the web dev server running, with seed data
 ```
 
-## Tests
+## API tests
 
 ```bash
+cd api
 npm test                    # starts Postgres with Testcontainers (needs Docker)
 TEST_DATABASE_URL=postgres://... npm test   # or use an existing THROWAWAY database
 npm run test:coverage       # fails under 80% on services
@@ -173,14 +179,16 @@ Outside `/api` (cluster-internal): `GET /health/live`, `GET /health/ready`, `GET
 | Schema change breaks the API | Migration Job + API init container waits for it | `migrations.test.ts`, every deploy | all migrations applied, re-run is a no-op |
 | Abuse or traffic spike | Rate limit at ingress and API → 429 | `load/spike.js` (normal limits) | 300 req/s: 5,402 × 429, 0 × 5xx |
 | Load target | p95 < 300 ms at 200 req/s | `load/load.js` (raised limits) | 24,003 requests, 0% errors, p95 3.5 ms (writes 6.3 ms) |
+| Backups actually restore | nightly `pg_dump` → MinIO | `resilience/restore-drill.sh` | newest dump restored into a separate DB; all 12 tables match live |
 | Stolen or expired token | 15 min JWT, refresh rotation, role check per route | `unit/auth.test.ts`, `auth.test.ts` | 401/403 as expected |
 | Slow database / lock contention | lock wait metric + spans, p95 alert | `resilience/chaos-network-delay.sh` | +100 ms on Postgres: lock wait up, `ApiHighLatencyP95` fired, no errors, data consistent |
-| Vulnerable dependency or leaked secret | gitleaks, Semgrep, npm audit, Trivy in CI | CI on every PR / merge | gates caught and fixed 4 real issues (Phase 6); seeded test in Phase 8 |
+| Vulnerable dependency or leaked secret | gitleaks, Semgrep, npm audit, Trivy in CI | seeded PR #1 (closed, not merged) | fake AWS key caught by gitleaks **and** Semgrep, lodash 4.17.20 caught by npm audit; the gates also caught 4 real issues in Phase 6 |
 
 Run the resilience tests (minikube, app + observability deployed):
 
 ```bash
 resilience/report-twice.sh
+resilience/restore-drill.sh                       # restores into a separate database
 resilience/run-k6.sh spike.js                     # normal limits
 resilience/use-overlay.sh loadtest                # raise limits: k6 runs from one IP
 resilience/run-k6.sh load.js RATE=200 DURATION=2m
